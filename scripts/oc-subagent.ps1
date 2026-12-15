@@ -72,7 +72,9 @@ function Get-CandidateModels {
     }
 
     $list = [System.Collections.Generic.List[string]]::new()
-    foreach ($m in @($OverrideModel, $configuredModel)) {
+    # -NoFallback with an explicit -Model: try only that model (no configured default, no chain).
+    $seed = if ($DisableFallback -and $OverrideModel) { @($OverrideModel) } else { @($OverrideModel, $configuredModel) }
+    foreach ($m in $seed) {
         if ($m -and -not $list.Contains($m)) { $list.Add($m) }
     }
     if (-not $DisableFallback -and $chains.ContainsKey($TargetAgent)) {
@@ -110,7 +112,8 @@ try {
         $argsList += $Prompt
 
         $buf = [System.Collections.Generic.List[string]]::new()
-        "" | & $cliExe @argsList 2>&1 | ForEach-Object {
+        # Stdin is closed (empty input) so the CLI can never block waiting for it.
+        $null | & $cliExe @argsList 2>&1 | ForEach-Object {
             $rawLine = if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.Exception.Message } else { "$_" }
             $buf.Add(($rawLine -replace $ansiPattern, ''))
         }
