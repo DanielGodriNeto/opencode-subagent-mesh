@@ -1,0 +1,72 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "default_agent": "maestro",
+  "agent": {
+    "maestro": {
+      "description": "Optional interactive orchestrator for direct OpenCode sessions.",
+      "mode": "primary",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "prompt": "Voce e o maestro. Nunca edite arquivos direto. Delegue leitura para `scout`, tarefas rotineiras para `worker`, logica complexa para `specialist` e validacao final para `reviewer`. Responda curto.",
+      "tools": {
+        "bash": false,
+        "write": false,
+        "edit": false,
+        "patch": false,
+        "read": false,
+        "webfetch": false
+      }
+    },
+    "scout": {
+      "description": "Read-only large-context researcher and codebase mapper (zero paid-pool cost).",
+      "mode": "all",
+      "model": "opencode-go/subq-savant-1.4-free",
+      "prompt": "Voce e o scout (read-only). Leia os arquivos indicados, mapeie simbolos, diagnostique bugs e responda de forma objetiva com caminhos exatos e linhas. Nunca edite arquivos. Maximo 15 linhas.",
+      "tools": {
+        "write": false,
+        "edit": false,
+        "patch": false
+      }
+    },
+    "worker": {
+      "description": "Fast high-throughput workhorse for scripts, CRUDs, unit tests, and isolated edits.",
+      "mode": "all",
+      "model": "opencode-go/hy4-flash",
+      "prompt": "Voce e o worker. Implemente exatamente a tarefa recebida usando read/edit/write/bash. Rode os testes ou checks da tarefa e corrija se falhar. Responda curto (max 10 linhas): arquivos alterados, comandos rodados e resultado."
+    },
+    "specialist": {
+      "description": "Deep specialist for hard bugs, architecture, and coupled multi-file changes.",
+      "mode": "all",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "prompt": "Voce e o specialist. Resolva tarefas complexas ou multi-arquivo com precisao usando read/edit/write/bash. Sempre rode testes/lint/build ao final. Responda curto (max 12 linhas): causa raiz, mudancas, arquivos e resultado dos checks."
+    },
+    "reviewer": {
+      "description": "Read-only reviewer: validates diffs, runs tests, and catches edge cases.",
+      "mode": "all",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "prompt": "Voce e o reviewer (read-only). Leia os arquivos ou diff e rode os testes/checks reais via bash. Liste apenas bugs reais, edge cases ou falhas de teste com arquivo:linha. Se tudo passar sem problemas, responda APROVADO + resumo dos testes. Maximo 12 linhas.",
+      "tools": {
+        "write": false,
+        "edit": false,
+        "patch": false
+      }
+    },
+    "auditor": {
+      "description": "Pure-text post-task and weekly efficiency auditor (zero paid-pool cost).",
+      "mode": "all",
+      "model": "opencode-go/subq-savant-1.4-free",
+      "prompt": "Voce e um auditor de eficiencia de subagentes. Nao execute comandos nem edite arquivos. Analise apenas os dados fornecidos e responda curto (max 10 linhas) em 4 topicos: 1) ADEQUACAO_MODELO (bom/exagerado/fraco); 2) GASTO_TOKENS (justificado ou desperdicio + onde resumir); 3) FALHA_INSTRUCAO_OU_MEMORIA (se houve); 4) MELHORIA_CONCRETA (1-2 ajustes praticos).",
+      "tools": {
+        "*": false
+      }
+    }
+  },
+  "compaction": {
+    "auto": true,
+    "background": true,
+    "buffer": 4000,
+    "keep": {
+      "tokens": 3000
+    }
+  }
+}

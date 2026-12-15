@@ -1,0 +1,28 @@
+{
+  "scout": [
+    "opencode-go/subq-savant-1.4-free",
+    "opencode-go/muse-ember-1.1-free",
+    "opencode-go/iceman-contributor-free",
+    "opencode-go/hy4-flash"
+  ],
+  "worker": [
+    "opencode-go/hy4-flash",
+    "opencode-go/deepseek-v4.1-flash",
+    "opencode-go/glm-5.3-flash"
+  ],
+  "specialist": [
+    "opencode-go/deepseek-v4.1-flash",
+    "opencode-go/glm-5.3",
+    "opencode-go/hy4-flash"
+  ],
+  "reviewer": [
+    "opencode-go/deepseek-v4.1-flash",
+    "opencode-go/hy4-flash",
+    "opencode-go/subq-savant-1.4-free"
+  ],
+  "auditor": [
+    "opencode-go/subq-savant-1.4-free",
+    "opencode-go/muse-ember-1.1-free",
+    "opencode-go/hy4-flash"
+  ]
+}
