@@ -93,6 +93,14 @@ function Get-CandidateModels {
 
 $cliExe = Resolve-OpenCodeCli
 $ansiPattern = "$([char]27)\[[0-9;]*[A-Za-z]"
+$failPattern = 'Free usage limit reached|ProviderModelNotFoundError|ModelNotFoundError|Model not found|Provider not found|rate limit|too many requests|\b429\b|\b503\b|service unavailable|not authorized|unauthorized|AI_APICallError|quota exceeded'
+
+function Test-AgentFailure {
+    param([int]$Code, [string]$Joined)
+    # Pattern match only on error-shaped output (CLI prints "Error: ..." and exits 1 on real failures): a
+    # successful answer that merely mentions "rate limit"/"429" must not trigger a re-run (double side effects).
+    return ($Code -ne 0) -or ($Joined -eq '') -or (($Joined.Length -lt 600) -and ($Joined -match '^\s*Error') -and ($Joined -match $failPattern))
+}
 
 # Tier mode: escalation ladder (max 3 attempts).
 # attempt 1: tier agent; attempt 2: same agent + error appended; attempt 3: next tier up; else ESCALATE.
@@ -126,7 +134,9 @@ if ($Tier) {
             $attModel = $attCandidates[0]
             $attPrompt = $Prompt
             if ($attempt -gt 1 -and $lastError) {
-                $attPrompt = $Prompt + "`n`nPrevious attempt failed with:`n" + $lastError
+                $safeError = (($lastError -replace '"', "'") -replace '\r?\n', ' ')
+                if ($safeError.Length -gt 1200) { $safeError = $safeError.Substring(0, 1200) }
+                $attPrompt = $Prompt + "`n`nPrevious attempt failed with:`n" + $safeError
             }
 
             $argsList = @('run', '--agent', $attAgent, '--auto')
@@ -144,7 +154,7 @@ if ($Tier) {
             $attSw.Stop()
             $code = if ($null -eq $LASTEXITCODE) { 1 } else { [int]$LASTEXITCODE }
             $joined = ($buf -join "`n").Trim()
-            $isError = ($code -ne 0) -or ($joined -match '^Error')
+            $isError = Test-AgentFailure -Code $code -Joined $joined
 
             $finalLines = $buf.ToArray()
             $finalModel = $attModel
@@ -159,7 +169,7 @@ if ($Tier) {
                 attempt         = $attempt
                 model           = $attModel
                 fallbackUsed    = $false
-                attemptedModels = @($attModel)
+                attemptedModels = [string[]]@($attModel)
                 dir             = $Dir
                 session         = $Session
                 elapsedSec      = [math]::Round($attSw.Elapsed.TotalSeconds, 2)
@@ -202,7 +212,6 @@ if ($Tier) {
 }
 
 $candidates = Get-CandidateModels -TargetAgent $Agent -OverrideModel $Model -DisableFallback:$NoFallback
-$failPattern = 'Free usage limit reached|ProviderModelNotFoundError|ModelNotFoundError|Model not found|Provider not found|rate limit|too many requests|\b429\b|\b503\b|service unavailable|not authorized|unauthorized|AI_APICallError|quota exceeded'
 
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 $attempted = [System.Collections.Generic.List[string]]::new()
@@ -233,9 +242,7 @@ try {
         $exitCode = $LASTEXITCODE
         $joined = ($buf -join "`n").Trim()
 
-        # Pattern match only on error-shaped output (CLI prints "Error: ..." and exits 1 on real failures): a
-        # successful answer that merely mentions "rate limit"/"429" must not trigger a re-run (double side effects).
-        $modelError = ($exitCode -ne 0) -or ($joined -eq '') -or (($joined.Length -lt 600) -and ($joined -match '^\s*Error') -and ($joined -match $failPattern))
+        $modelError = Test-AgentFailure -Code $exitCode -Joined $joined
         if (-not $modelError) {
             $finalLines = $buf.ToArray()
             $finalModel = $candidateModel
