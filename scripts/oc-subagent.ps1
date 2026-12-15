@@ -1,11 +1,13 @@
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true)]
-    [ValidateSet('scout', 'worker', 'specialist', 'reviewer', 'auditor', 'art')]
-    [string]$Agent,
+    [ValidateSet('scout', 'worker', 'specialist', 'reviewer', 'auditor', 'art', 'd1', 'd2', 'd3', 'd3x')]
+    [string]$Agent = '',
 
     [Parameter(Mandatory = $true)]
     [string]$Prompt,
+
+    [ValidateSet('d1', 'd2', 'd3')]
+    [string]$Tier = '',
 
     [string]$Dir = (Get-Location).Path,
     [string]$Session = '',
@@ -16,6 +18,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+if (-not $Tier -and -not $Agent) { throw 'Specify -Agent or -Tier.' }
+if ($Tier) { $Agent = $Tier }
 
 function Resolve-OpenCodeCli {
     $desktopCliRoot = Join-Path $env:APPDATA 'ai.opencode.desktop\cli'
@@ -87,9 +92,117 @@ function Get-CandidateModels {
 }
 
 $cliExe = Resolve-OpenCodeCli
+$ansiPattern = "$([char]27)\[[0-9;]*[A-Za-z]"
+
+# Tier mode: escalation ladder (max 3 attempts).
+# attempt 1: tier agent; attempt 2: same agent + error appended; attempt 3: next tier up; else ESCALATE.
+if ($Tier) {
+    $ladders = @{
+        d1 = @('d1', 'd1', 'd2')
+        d2 = @('d2', 'd2', 'd3')
+        d3 = @('d3', 'd3', 'd3x')
+    }
+    $ladder = $ladders[$Tier]
+    $auditDir = Join-Path $env:USERPROFILE '.config\opencode\audit'
+    if (-not (Test-Path $auditDir)) { New-Item -ItemType Directory -Path $auditDir -Force | Out-Null }
+    $telemetryPath = Join-Path $auditDir 'telemetry.jsonl'
+
+    $tierSw = [System.Diagnostics.Stopwatch]::StartNew()
+    $lastError = ''
+    $finalLines = @()
+    $finalModel = ''
+    $finalAgent = ''
+    $usedAttempt = 0
+    $exitCode = 1
+    $done = $false
+
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    Push-Location $Dir
+    try {
+        for ($attempt = 1; $attempt -le 3; $attempt++) {
+            $attAgent = $ladder[$attempt - 1]
+            $attCandidates = Get-CandidateModels -TargetAgent $attAgent -OverrideModel $Model -DisableFallback
+            $attModel = $attCandidates[0]
+            $attPrompt = $Prompt
+            if ($attempt -gt 1 -and $lastError) {
+                $attPrompt = $Prompt + "`n`nPrevious attempt failed with:`n" + $lastError
+            }
+
+            $argsList = @('run', '--agent', $attAgent, '--auto')
+            if (-not $ShowSession -and -not $Session) { $argsList += '--archived' }
+            if ($Session) { $argsList += @('--session', $Session) }
+            if ($attModel) { $argsList += @('--model', $attModel) }
+            $argsList += $attPrompt
+
+            $attSw = [System.Diagnostics.Stopwatch]::StartNew()
+            $buf = [System.Collections.Generic.List[string]]::new()
+            $null | & $cliExe @argsList 2>&1 | ForEach-Object {
+                $rawLine = if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.Exception.Message } else { "$_" }
+                $buf.Add(($rawLine -replace $ansiPattern, ''))
+            }
+            $attSw.Stop()
+            $code = if ($null -eq $LASTEXITCODE) { 1 } else { [int]$LASTEXITCODE }
+            $joined = ($buf -join "`n").Trim()
+            $isError = ($code -ne 0) -or ($joined -match '^Error')
+
+            $finalLines = $buf.ToArray()
+            $finalModel = $attModel
+            $finalAgent = $attAgent
+            $usedAttempt = $attempt
+            $exitCode = if ($isError) { if ($code -ne 0) { $code } else { 1 } } else { 0 }
+
+            $entry = [ordered]@{
+                ts              = (Get-Date).ToString('o')
+                agent           = $attAgent
+                tier            = $Tier
+                attempt         = $attempt
+                model           = $attModel
+                fallbackUsed    = $false
+                attemptedModels = @($attModel)
+                dir             = $Dir
+                session         = $Session
+                elapsedSec      = [math]::Round($attSw.Elapsed.TotalSeconds, 2)
+                exitCode        = $code
+                promptChars     = $attPrompt.Length
+                outputChars     = $joined.Length
+                estTokens       = [math]::Ceiling(($attPrompt.Length + $joined.Length) / 4.0)
+            } | ConvertTo-Json -Compress
+            [System.IO.File]::AppendAllText($telemetryPath, $entry + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
+
+            if (-not $isError) { $done = $true; break }
+
+            $lastError = if ($joined) { $joined.Substring(0, [Math]::Min(1200, $joined.Length)) } else { "exit code $code" }
+            if ($attempt -lt 3) {
+                $nextAgent = $ladder[$attempt]
+                $nextModel = (Get-CandidateModels -TargetAgent $nextAgent -OverrideModel $Model -DisableFallback)[0]
+                Write-Warning "[oc-subagent] tier=$Tier attempt $attempt ($attAgent/$attModel) failed -> attempt $($attempt + 1) ($nextAgent/$nextModel)"
+            }
+        }
+    } finally {
+        Pop-Location
+        $ErrorActionPreference = $prevEap
+        $tierSw.Stop()
+    }
+
+    $shown = (($finalLines | Where-Object { $_ -notmatch '^>\s+\w+\s+[^\w\s]\s+\S+\s*$' }) -join "`n").Trim()
+    $maxChars = 8000
+    if ($shown.Length -gt $maxChars) {
+        $shown = $shown.Substring(0, $maxChars) + "`n[oc-subagent] output truncated: $($shown.Length) chars total, showing first $maxChars. Ask the subagent for a shorter answer or a file path."
+    }
+    Write-Output $shown
+    if (-not $done) {
+        Write-Output ("ESCALATE tier={0} attempts=3 lastError={1}" -f $Tier, ($lastError -replace "\s+", ' '))
+    }
+    if (-not $Quiet) {
+        Write-Output ""
+        Write-Output ("[oc-subagent] tier={0} attempt={1} agent={2} model={3} exit={4} elapsed={5:N2}s" -f $Tier, $usedAttempt, $finalAgent, $finalModel, $exitCode, $tierSw.Elapsed.TotalSeconds)
+    }
+    exit $exitCode
+}
+
 $candidates = Get-CandidateModels -TargetAgent $Agent -OverrideModel $Model -DisableFallback:$NoFallback
 $failPattern = 'Free usage limit reached|ProviderModelNotFoundError|ModelNotFoundError|Model not found|Provider not found|rate limit|too many requests|\b429\b|\b503\b|service unavailable|not authorized|unauthorized|AI_APICallError|quota exceeded'
-$ansiPattern = "$([char]27)\[[0-9;]*[A-Za-z]"
 
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 $attempted = [System.Collections.Generic.List[string]]::new()
