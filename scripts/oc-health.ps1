@@ -9,7 +9,10 @@ Write-Output '=== OpenCode Subagent Mesh Health Check ==='
 $desktopCliRoot = Join-Path $env:APPDATA 'ai.opencode.desktop\cli'
 $cliExe = $null
 if (Test-Path $desktopCliRoot) {
-    $latest = Get-ChildItem -Path $desktopCliRoot -Directory | Sort-Object Name -Descending | Select-Object -First 1
+    $latest = Get-ChildItem -Path $desktopCliRoot -Directory | Sort-Object {
+        $v = $null
+        if ([version]::TryParse(($_.Name -replace '-.*$', ''), [ref]$v)) { $v } else { [version]'0.0' }
+    } -Descending | Select-Object -First 1
     if ($latest) {
         $candidate = Join-Path $latest.FullName 'opencode-cli.exe'
         if (Test-Path $candidate) { $cliExe = $candidate }
