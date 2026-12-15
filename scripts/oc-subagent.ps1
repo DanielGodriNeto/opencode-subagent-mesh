@@ -3,8 +3,7 @@ param(
     [ValidateSet('scout', 'worker', 'specialist', 'reviewer', 'auditor', 'art', 'd1', 'd2', 'd3', 'd3x')]
     [string]$Agent = '',
 
-    [Parameter(Mandatory = $true)]
-    [string]$Prompt,
+    [string]$Prompt = '',
 
     [ValidateSet('d1', 'd2', 'd3')]
     [string]$Tier = '',
@@ -12,6 +11,8 @@ param(
     [string]$Dir = (Get-Location).Path,
     [string]$Session = '',
     [string]$Model = '',
+    [string]$Verdict = '',
+    [string]$Note = '',
     [switch]$ShowSession,
     [switch]$Quiet,
     [switch]$NoFallback
@@ -19,8 +20,75 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-if (-not $Tier -and -not $Agent) { throw 'Specify -Agent or -Tier.' }
+function Get-AuditDir {
+    if ($env:OC_AUDIT_DIR) { return $env:OC_AUDIT_DIR }
+    return (Join-Path $env:USERPROFILE '.config\opencode\audit')
+}
+
+# Verdict mode: record the outcome of delegated work. No model call.
+if ($Verdict) {
+    if (@('pass', 'fixed', 'redo') -notcontains $Verdict) {
+        [Console]::Error.WriteLine("[oc-subagent] error: invalid -Verdict '$Verdict'. Use pass, fixed or redo.")
+        exit 1
+    }
+    if (-not $Session) {
+        [Console]::Error.WriteLine('[oc-subagent] error: -Session is required with -Verdict.')
+        exit 1
+    }
+    if ($Note.Length -gt 200) {
+        [Console]::Error.WriteLine('[oc-subagent] error: -Note must be at most 200 characters.')
+        exit 1
+    }
+    $auditDir = Get-AuditDir
+    $telemetryPath = Join-Path $auditDir 'telemetry.jsonl'
+    $latest = $null
+    $latestTs = $null
+    if (Test-Path $telemetryPath) {
+        foreach ($line in (Get-Content -Path $telemetryPath -Encoding UTF8)) {
+            if (-not $line.Trim()) { continue }
+            try { $row = $line | ConvertFrom-Json } catch { continue }
+            $rowSession = if ($row.PSObject.Properties.Name -contains 'callerSession' -and $row.callerSession) { [string]$row.callerSession } else { [string]$row.session }
+            $rowCliSession = if ($row.PSObject.Properties.Name -contains 'session') { [string]$row.session } else { '' }
+            if ($rowSession -ne $Session -and $rowCliSession -ne $Session) { continue }
+            $parsedTs = [datetimeoffset]::MinValue
+            $okTs = [datetimeoffset]::TryParse([string]$row.ts, [ref]$parsedTs)
+            if (-not $latest -or ($okTs -and (-not $latestTs -or $parsedTs -ge $latestTs))) {
+                $latest = $row
+                if ($okTs) { $latestTs = $parsedTs }
+                else { $latestTs = $null }
+            }
+        }
+    }
+    if (-not $latest) {
+        [Console]::Error.WriteLine("[oc-subagent] error: Unknown session '$Session' (no telemetry rows found). Nothing written.")
+        exit 1
+    }
+    $rowTier = if ($latest.PSObject.Properties.Name -contains 'tier' -and $latest.tier) { [string]$latest.tier } else { [string]$latest.agent }
+    $entry = [ordered]@{
+        ts      = (Get-Date).ToString('o')
+        session = $Session
+        tier    = $rowTier
+        agent   = [string]$latest.agent
+        model   = [string]$latest.model
+        verdict = $Verdict
+        note    = $Note
+        rowTs   = [string]$latest.ts
+    } | ConvertTo-Json -Compress
+    [System.IO.File]::AppendAllText((Join-Path $auditDir 'verdicts.jsonl'), $entry + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
+    Write-Output ("verdict recorded: session={0} verdict={1}" -f $Session, $Verdict)
+    exit 0
+}
+
+if (-not $Prompt) {
+    [Console]::Error.WriteLine('[oc-subagent] error: -Prompt is required.')
+    exit 1
+}
+if (-not $Tier -and -not $Agent) {
+    [Console]::Error.WriteLine('[oc-subagent] error: Specify -Agent or -Tier.')
+    exit 1
+}
 if ($Tier) { $Agent = $Tier }
+$callerSession = [string]$env:OPENCODE_SESSION_ID
 
 function Resolve-OpenCodeCli {
     $desktopCliRoot = Join-Path $env:APPDATA 'ai.opencode.desktop\cli'
@@ -172,6 +240,7 @@ if ($Tier) {
                 attemptedModels = [string[]]@($attModel)
                 dir             = $Dir
                 session         = $Session
+                callerSession   = $callerSession
                 elapsedSec      = [math]::Round($attSw.Elapsed.TotalSeconds, 2)
                 exitCode        = $code
                 promptChars     = $attPrompt.Length
@@ -208,6 +277,8 @@ if ($Tier) {
         Write-Output ""
         Write-Output ("[oc-subagent] tier={0} attempt={1} agent={2} model={3} exit={4} elapsed={5:N2}s" -f $Tier, $usedAttempt, $finalAgent, $finalModel, $exitCode, $tierSw.Elapsed.TotalSeconds)
     }
+    $pendingSession = if ($callerSession) { $callerSession } else { $Session }
+    if ($pendingSession) { Write-Output ("verdict pending for session {0}" -f $pendingSession) }
     exit $exitCode
 }
 
@@ -295,6 +366,7 @@ if ($Agent -ne 'auditor') {
         attemptedModels = $attempted.ToArray()
         dir             = $Dir
         session         = $Session
+        callerSession   = $callerSession
         elapsedSec      = [math]::Round($sw.Elapsed.TotalSeconds, 2)
         exitCode        = $exitCode
         promptChars     = $promptChars
@@ -308,4 +380,6 @@ if (-not $Quiet) {
     Write-Output ""
     Write-Output ("[oc-subagent] agent={0} model={1} fallback={2} exit={3} elapsed={4:N2}s estTokens={5}" -f $Agent, $finalModel, $fallbackUsed, $exitCode, $sw.Elapsed.TotalSeconds, $estTokens)
 }
+$pendingSession = if ($callerSession) { $callerSession } else { $Session }
+if ($pendingSession -and $Agent -ne 'auditor') { Write-Output ("verdict pending for session {0}" -f $pendingSession) }
 exit $exitCode

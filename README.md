@@ -67,6 +67,16 @@ Roteamento por tier no wrapper (`-Tier d1|d2|d3`), com escada de escalonamento d
 | D3 | `d3` | `opencode-go/deepseek-v4.1-flash` | Trabalho dificil: testes primeiro, `diagnosing-bugs`, riscos explicados. |
 | D3x | `d3x` | `opencode-go/qwen4-max` | Escalonamento raro quando o D3 falha. |
 
+## Vereditos
+
+Cada execucao normal com sessao imprime `verdict pending for session X`. Registre o resultado sem chamar modelo:
+
+```powershell
+~\bin\oc-subagent.ps1 -Verdict pass -Session ses_123 -Note "aceito como entregue"
+```
+
+`pass` = aceito; `fixed` = precisou de correcao; `redo` = descartado/refeito por outro modelo. `-Note` e opcional (max 200 chars). O veredito vai para `verdicts.jsonl` em `~/.config/opencode/audit/` (ou `$env:OC_AUDIT_DIR`), com tier/agent/model da ultima linha de telemetria da sessao. Sessao desconhecida falha com exit 1 sem gravar. O relatorio semanal mostra por modelo e tier: runs, vereditos, taxa de pass (so com 10+ vereditos), fixed, redo e sem veredito; vereditos repetidos para a mesma sessao/linha usam o ultimo.
+
 ## Onde ficam os arquivos em execução
 
 - Scripts instalados: `~/bin/oc-*.ps1`
