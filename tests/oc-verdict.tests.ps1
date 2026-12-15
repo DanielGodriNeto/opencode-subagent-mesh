@@ -32,6 +32,35 @@ function Invoke-Script {
     return @{ Code = $code; Output = ($out -join "`n") }
 }
 
+function Invoke-ScriptWithCulture {
+    param([string]$Path, [string[]]$Arguments, [string]$Culture)
+    $argText = ($Arguments | ForEach-Object {
+        if ($_ -match '^-[A-Za-z]+$') { $_ } else { "'" + ($_ -replace "'", "''") + "'" }
+    }) -join ' '
+    $wrapper = Join-Path $audit ('run-' + [guid]::NewGuid().ToString('N') + '.ps1')
+    $lines = @(
+        "[System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::GetCultureInfo('$Culture')",
+        "[System.Threading.Thread]::CurrentThread.CurrentUICulture = [System.Globalization.CultureInfo]::GetCultureInfo('$Culture')",
+        "& '$($Path -replace "'", "''")' $argText"
+    )
+    [System.IO.File]::WriteAllText($wrapper, ($lines -join "`r`n"), [System.Text.UTF8Encoding]::new($false))
+    return Invoke-Script $wrapper @()
+}
+
+function Get-RawRowTs {
+    param([string]$Session)
+    $raw = ''
+    if (Test-Path $verdicts) {
+        foreach ($line in (Get-Content -Path $verdicts -Encoding UTF8)) {
+            if ($line -match ('"session"\s*:\s*"' + [regex]::Escape($Session) + '"')) {
+                $m = [regex]::Match($line, '"rowTs"\s*:\s*"([^"]*)"')
+                if ($m.Success) { $raw = $m.Groups[1].Value }
+            }
+        }
+    }
+    return $raw
+}
+
 function Add-JsonLine {
     param([string]$Path, [object]$Object)
     [System.IO.File]::AppendAllText($Path, ($Object | ConvertTo-Json -Compress) + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
@@ -142,6 +171,87 @@ try {
     if ($m2Row) {
         Check 'm2 small sample' ($m2Row -match 'sample too small')
         Check 'm2 runs 3' ($m2Row -match '\| 3 \|')
+    }
+
+    # rowTs is the original raw JSON ts string (offset + milliseconds), independent of culture
+    $rawTsBase = (Get-Date).AddMinutes(-2)
+    foreach ($pair in @(@('pt-BR', 'ses_cult_pt'), @('en-US', 'ses_cult_en'))) {
+        $culture = $pair[0]
+        $ses = $pair[1]
+        $rawTs = $rawTsBase.ToString('yyyy-MM-ddTHH:mm:ss.fffzzz', [System.Globalization.CultureInfo]::InvariantCulture)
+        $rawLine = '{"ts":"' + $rawTs + '","agent":"d1","tier":"d1","model":"mcult","session":"' + $ses + '","callerSession":"' + $ses + '","exitCode":0}'
+        [System.IO.File]::AppendAllText($telemetry, $rawLine + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
+        $r = Invoke-ScriptWithCulture $subagent @('-Verdict', 'pass', '-Session', $ses) $culture
+        Check "culture $culture exit 0" ($r.Code -eq 0)
+        Check "culture $culture rowTs raw" ((Get-RawRowTs $ses) -eq $rawTs)
+    }
+
+    # report dedup normalizes equivalent rowTs instants (different offsets)
+    $dedupTs1 = '2026-12-15T12:34:56.789-03:00'
+    $dedupTs2 = '2026-12-15T15:34:56.789+00:00'
+    $telDedup = '{"ts":"' + (Get-Date).AddMinutes(-1).ToString('o') + '","agent":"d1","tier":"d1","model":"mdedup","session":"ses_dedup_norm","callerSession":"ses_dedup_norm","exitCode":0}'
+    [System.IO.File]::AppendAllText($telemetry, $telDedup + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::AppendAllText($verdicts, '{"ts":"' + (Get-Date).AddSeconds(-5).ToString('o') + '","session":"ses_dedup_norm","tier":"d1","agent":"d1","model":"mdedup","verdict":"redo","note":"","rowTs":"' + $dedupTs1 + '"}' + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::AppendAllText($verdicts, '{"ts":"' + (Get-Date).AddSeconds(-1).ToString('o') + '","session":"ses_dedup_norm","tier":"d1","agent":"d1","model":"mdedup","verdict":"pass","note":"","rowTs":"' + $dedupTs2 + '"}' + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
+    $r = Invoke-Script $weekly @('-Days', '7', '-NoSynthesis')
+    Check 'dedup weekly exit 0' ($r.Code -eq 0)
+    $md2 = if (Test-Path $reportPath) { Get-Content -Path $reportPath -Raw -Encoding UTF8 } else { '' }
+    $dedupRow = ($md2 -split "`r?`n" | Where-Object { $_ -match '\| `mdedup` \| d1 \|' } | Select-Object -First 1)
+    Check 'dedup row exists' ([bool]$dedupRow)
+    if ($dedupRow) {
+        Check 'dedup verdicts one (last wins)' ($dedupRow -match '\| 1 \| 1 \|')
+    }
+
+    # verdict mode creates missing audit dir
+    $missingAudit = Join-Path $audit ('missing-' + [guid]::NewGuid().ToString('N'))
+    $prevAudit2 = $env:OC_AUDIT_DIR
+    $env:OC_AUDIT_DIR = $missingAudit
+    try {
+        $r = Invoke-Script $subagent @('-Verdict', 'pass', '-Session', 'ses_none')
+    } finally {
+        $env:OC_AUDIT_DIR = $prevAudit2
+    }
+    Check 'missing audit dir created' (Test-Path $missingAudit)
+
+    # fake CLI for pending line and OC_AUDIT_DIR in normal/tier modes
+    $fakeBin = Join-Path $audit 'fakebin'
+    $fakeProfile = Join-Path $audit 'fakeprofile'
+    New-Item -ItemType Directory -Path $fakeBin -Force | Out-Null
+    New-Item -ItemType Directory -Path $fakeProfile -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $fakeBin 'opencode.cmd'), "@echo off`r`necho ok`r`nexit /b 0`r`n", [System.Text.Encoding]::ASCII)
+    $savePath = $env:PATH
+    $saveAppData = $env:APPDATA
+    $saveUserProfile = $env:USERPROFILE
+    $saveCallerSession = $env:OPENCODE_SESSION_ID
+    try {
+        $env:PATH = $fakeBin + ';' + $savePath
+        $env:APPDATA = $fakeProfile
+        $env:USERPROFILE = $fakeProfile
+        $env:OPENCODE_SESSION_ID = 'caller_pending'
+
+        $telBefore = @(Read-JsonLines $telemetry).Count
+        $r = Invoke-Script $subagent @('-Agent', 'worker', '-Prompt', 'hi', '-Quiet')
+        Check 'normal fake exit 0' ($r.Code -eq 0)
+        Check 'normal no pending without Session' ($r.Output -notmatch 'verdict pending')
+        Check 'normal telemetry uses OC_AUDIT_DIR' (@(Read-JsonLines $telemetry).Count -eq ($telBefore + 1))
+
+        $r = Invoke-Script $subagent @('-Agent', 'worker', '-Prompt', 'hi', '-Quiet', '-Session', 'ses_explicit_normal')
+        Check 'normal pending with Session' ($r.Output -match 'verdict pending for session ses_explicit_normal')
+
+        $telBeforeTier = @(Read-JsonLines $telemetry).Count
+        $r = Invoke-Script $subagent @('-Tier', 'd1', '-Prompt', 'hi', '-Quiet')
+        Check 'tier fake exit 0' ($r.Code -eq 0)
+        Check 'tier no pending without Session' ($r.Output -notmatch 'verdict pending')
+        $telAfterTier = @(Read-JsonLines $telemetry)
+        Check 'tier telemetry uses OC_AUDIT_DIR' ($telAfterTier.Count -eq ($telBeforeTier + 1) -and $telAfterTier[-1].tier -eq 'd1')
+
+        $r = Invoke-Script $subagent @('-Tier', 'd1', '-Prompt', 'hi', '-Quiet', '-Session', 'ses_explicit_tier')
+        Check 'tier pending with Session' ($r.Output -match 'verdict pending for session ses_explicit_tier')
+    } finally {
+        $env:PATH = $savePath
+        $env:APPDATA = $saveAppData
+        $env:USERPROFILE = $saveUserProfile
+        if ($null -eq $saveCallerSession) { Remove-Item Env:OPENCODE_SESSION_ID -ErrorAction SilentlyContinue } else { $env:OPENCODE_SESSION_ID = $saveCallerSession }
     }
 
     # normal mode without prompt fails fast, never interacts

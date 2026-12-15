@@ -40,8 +40,10 @@ if ($Verdict) {
         exit 1
     }
     $auditDir = Get-AuditDir
+    if (-not (Test-Path $auditDir)) { New-Item -ItemType Directory -Path $auditDir -Force | Out-Null }
     $telemetryPath = Join-Path $auditDir 'telemetry.jsonl'
     $latest = $null
+    $latestRowTs = $null
     $latestTs = $null
     if (Test-Path $telemetryPath) {
         foreach ($line in (Get-Content -Path $telemetryPath -Encoding UTF8)) {
@@ -50,10 +52,13 @@ if ($Verdict) {
             $rowSession = if ($row.PSObject.Properties.Name -contains 'callerSession' -and $row.callerSession) { [string]$row.callerSession } else { [string]$row.session }
             $rowCliSession = if ($row.PSObject.Properties.Name -contains 'session') { [string]$row.session } else { '' }
             if ($rowSession -ne $Session -and $rowCliSession -ne $Session) { continue }
+            $rawTsMatch = [regex]::Match($line, '"ts"\s*:\s*"((?:[^"\\]|\\.)*)"')
+            $rawRowTs = if ($rawTsMatch.Success) { $rawTsMatch.Groups[1].Value } else { [string]$row.ts }
             $parsedTs = [datetimeoffset]::MinValue
-            $okTs = [datetimeoffset]::TryParse([string]$row.ts, [ref]$parsedTs)
+            $okTs = [datetimeoffset]::TryParse($rawRowTs, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$parsedTs)
             if (-not $latest -or ($okTs -and (-not $latestTs -or $parsedTs -ge $latestTs))) {
                 $latest = $row
+                $latestRowTs = $rawRowTs
                 if ($okTs) { $latestTs = $parsedTs }
                 else { $latestTs = $null }
             }
@@ -72,7 +77,7 @@ if ($Verdict) {
         model   = [string]$latest.model
         verdict = $Verdict
         note    = $Note
-        rowTs   = [string]$latest.ts
+        rowTs   = $latestRowTs
     } | ConvertTo-Json -Compress
     [System.IO.File]::AppendAllText((Join-Path $auditDir 'verdicts.jsonl'), $entry + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
     Write-Output ("verdict recorded: session={0} verdict={1}" -f $Session, $Verdict)
@@ -179,7 +184,7 @@ if ($Tier) {
         d3 = @('d3', 'd3', 'd3x')
     }
     $ladder = $ladders[$Tier]
-    $auditDir = Join-Path $env:USERPROFILE '.config\opencode\audit'
+    $auditDir = Get-AuditDir
     if (-not (Test-Path $auditDir)) { New-Item -ItemType Directory -Path $auditDir -Force | Out-Null }
     $telemetryPath = Join-Path $auditDir 'telemetry.jsonl'
 
@@ -277,8 +282,7 @@ if ($Tier) {
         Write-Output ""
         Write-Output ("[oc-subagent] tier={0} attempt={1} agent={2} model={3} exit={4} elapsed={5:N2}s" -f $Tier, $usedAttempt, $finalAgent, $finalModel, $exitCode, $tierSw.Elapsed.TotalSeconds)
     }
-    $pendingSession = if ($callerSession) { $callerSession } else { $Session }
-    if ($pendingSession) { Write-Output ("verdict pending for session {0}" -f $pendingSession) }
+    if ($Session) { Write-Output ("verdict pending for session {0}" -f $Session) }
     exit $exitCode
 }
 
@@ -353,7 +357,7 @@ $estTokens = [math]::Ceiling(($promptChars + $outputChars) / 4.0)
 $fallbackUsed = ($attempted.Count -gt 1)
 
 if ($Agent -ne 'auditor') {
-    $auditDir = Join-Path $env:USERPROFILE '.config\opencode\audit'
+    $auditDir = Get-AuditDir
     if (-not (Test-Path $auditDir)) {
         New-Item -ItemType Directory -Path $auditDir -Force | Out-Null
     }
@@ -380,6 +384,5 @@ if (-not $Quiet) {
     Write-Output ""
     Write-Output ("[oc-subagent] agent={0} model={1} fallback={2} exit={3} elapsed={4:N2}s estTokens={5}" -f $Agent, $finalModel, $fallbackUsed, $exitCode, $sw.Elapsed.TotalSeconds, $estTokens)
 }
-$pendingSession = if ($callerSession) { $callerSession } else { $Session }
-if ($pendingSession -and $Agent -ne 'auditor') { Write-Output ("verdict pending for session {0}" -f $pendingSession) }
+if ($Session -and $Agent -ne 'auditor') { Write-Output ("verdict pending for session {0}" -f $Session) }
 exit $exitCode

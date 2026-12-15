@@ -41,8 +41,19 @@ if (Test-Path $verdictsPath) {
     foreach ($line in (Get-Content -Path $verdictsPath -Encoding UTF8 | Where-Object { $_.Trim() -ne '' })) {
         try {
             $obj = $line | ConvertFrom-Json
-            if ([datetimeoffset]$obj.ts -lt $cutoff) { continue }
-            $rowKey = if ($obj.PSObject.Properties.Name -contains 'rowTs' -and $obj.rowTs) { [string]$obj.rowTs } else { [string]$obj.ts }
+            $lineTsMatch = [regex]::Match($line, '"ts"\s*:\s*"((?:[^"\\]|\\.)*)"')
+            $lineTs = if ($lineTsMatch.Success) { $lineTsMatch.Groups[1].Value } else { '' }
+            $parsedLineTs = [datetimeoffset]::MinValue
+            $okLineTs = $lineTs -and [datetimeoffset]::TryParse($lineTs, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$parsedLineTs)
+            if ($okLineTs) {
+                if ($parsedLineTs -lt $cutoff) { continue }
+            } elseif ([datetimeoffset]$obj.ts -lt $cutoff) { continue }
+            $rawRowTsMatch = [regex]::Match($line, '"rowTs"\s*:\s*"((?:[^"\\]|\\.)*)"')
+            $rowKey = if ($rawRowTsMatch.Success -and $rawRowTsMatch.Groups[1].Value) { $rawRowTsMatch.Groups[1].Value } elseif ($lineTs) { $lineTs } else { [string]$obj.ts }
+            $parsedRowTs = [datetimeoffset]::MinValue
+            if ([datetimeoffset]::TryParse($rowKey, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$parsedRowTs)) {
+                $rowKey = $parsedRowTs.UtcTicks.ToString([System.Globalization.CultureInfo]::InvariantCulture)
+            }
             $key = ([string]$obj.session) + '|' + $rowKey
             $verdictMap[$key] = $obj
         } catch {}
