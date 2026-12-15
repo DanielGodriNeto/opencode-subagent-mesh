@@ -1,7 +1,58 @@
 {
   "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "opencode": {
+      "whitelist": [
+        "subq-savant-1.4-free",
+        "muse-ember-1.1-free",
+        "iceman-contributor-free",
+        "hy4-flash-free",
+        "deepseek-v4.1-flash-free",
+        "glm-5.3-flash-free",
+        "qwen4-max-free"
+      ]
+    }
+  },
   "model": "opencode-go/deepseek-v4.1-flash",
   "default_agent": "maestro",
+  "permission": {
+    "edit": {
+      "protected/**": "deny"
+    },
+    "write": {
+      "protected/**": "deny"
+    },
+    "skill": {
+      "animate*": "deny",
+      "animation-*": "deny",
+      "*-animation": "deny",
+      "improve-animations": "deny",
+      "review-animations": "deny",
+      "find-animation-opportunities": "deny",
+      "animation-vocabulary": "deny",
+      "hyperframes*": "deny",
+      "apple-design": "deny",
+      "emil-design-eng": "deny",
+      "audio-design": "deny",
+      "media-use": "deny",
+      "game-*": "deny",
+      "level-design": "deny",
+      "mobile-native": "deny",
+      "pick-ui-library": "deny",
+      "prototype": "deny",
+      "replica": "deny",
+      "write-swift": "deny",
+      "ask-sonner": "deny",
+      "superdesign": "deny",
+      "constellations": "deny",
+      "omarchy": "deny",
+      "teardown": "deny",
+      "hallmark": "deny",
+      "frontend-design": "deny",
+      "break-ui": "deny",
+      "visual-qa": "deny"
+    }
+  },
   "agent": {
     "maestro": {
       "description": "Optional interactive orchestrator for direct OpenCode sessions.",
@@ -20,44 +71,181 @@
     "scout": {
       "description": "Read-only large-context researcher and codebase mapper (zero paid-pool cost).",
       "mode": "all",
-      "model": "opencode-go/subq-savant-1.4-free",
+      "model": "opencode-go/hy4-flash",
       "prompt": "Voce e o scout (read-only). Leia os arquivos indicados, mapeie simbolos, diagnostique bugs e responda de forma objetiva com caminhos exatos e linhas. Nunca edite arquivos. Maximo 15 linhas.",
       "tools": {
         "write": false,
         "edit": false,
         "patch": false
+      },
+      "permission": {
+        "skill": {
+          "*": "deny"
+        }
       }
     },
     "worker": {
       "description": "Fast high-throughput workhorse for scripts, CRUDs, unit tests, and isolated edits.",
       "mode": "all",
       "model": "opencode-go/hy4-flash",
-      "prompt": "Voce e o worker. Implemente exatamente a tarefa recebida usando read/edit/write/bash. Rode os testes ou checks da tarefa e corrija se falhar. Responda curto (max 10 linhas): arquivos alterados, comandos rodados e resultado."
+      "prompt": "Voce e o worker. Implemente exatamente a tarefa recebida usando read/edit/write/bash. Rode os testes ou checks da tarefa e corrija se falhar. Responda curto (max 10 linhas): arquivos alterados, comandos rodados e resultado.",
+      "permission": {
+        "skill": {
+          "*": "deny",
+          "ponytail": "allow",
+          "diagnosing-bugs": "allow",
+          "create-verification-skill": "allow",
+          "graphify": "allow"
+        }
+      }
     },
     "specialist": {
       "description": "Deep specialist for hard bugs, architecture, and coupled multi-file changes.",
       "mode": "all",
       "model": "opencode-go/deepseek-v4.1-flash",
-      "prompt": "Voce e o specialist. Resolva tarefas complexas ou multi-arquivo com precisao usando read/edit/write/bash. Sempre rode testes/lint/build ao final. Responda curto (max 12 linhas): causa raiz, mudancas, arquivos e resultado dos checks."
+      "prompt": "Voce e o specialist. Resolva tarefas complexas ou multi-arquivo com precisao usando read/edit/write/bash. Sempre rode testes/lint/build ao final. Responda curto (max 12 linhas): causa raiz, mudancas, arquivos e resultado dos checks.",
+      "permission": {
+        "skill": {
+          "*": "deny",
+          "ponytail": "allow",
+          "diagnosing-bugs": "allow",
+          "create-verification-skill": "allow",
+          "graphify": "allow"
+        }
+      }
     },
     "reviewer": {
       "description": "Read-only reviewer: validates diffs, runs tests, and catches edge cases.",
       "mode": "all",
-      "model": "opencode-go/deepseek-v4.1-flash",
+      "model": "opencode-go/glm-5.3-flash",
       "prompt": "Voce e o reviewer (read-only). Leia os arquivos ou diff e rode os testes/checks reais via bash. Liste apenas bugs reais, edge cases ou falhas de teste com arquivo:linha. Se tudo passar sem problemas, responda APROVADO + resumo dos testes. Maximo 12 linhas.",
       "tools": {
         "write": false,
         "edit": false,
         "patch": false
+      },
+      "permission": {
+        "skill": {
+          "*": "deny",
+          "ponytail-review": "allow",
+          "diagnosing-bugs": "allow",
+          "visual-qa": "allow",
+          "break-ui": "allow",
+          "review-animations": "allow"
+        }
       }
     },
     "auditor": {
       "description": "Pure-text post-task and weekly efficiency auditor (zero paid-pool cost).",
       "mode": "all",
-      "model": "opencode-go/subq-savant-1.4-free",
+      "model": "opencode-go/hy4-flash",
       "prompt": "Voce e um auditor de eficiencia de subagentes. Nao execute comandos nem edite arquivos. Analise apenas os dados fornecidos e responda curto (max 10 linhas) em 4 topicos: 1) ADEQUACAO_MODELO (bom/exagerado/fraco); 2) GASTO_TOKENS (justificado ou desperdicio + onde resumir); 3) FALHA_INSTRUCAO_OU_MEMORIA (se houve); 4) MELHORIA_CONCRETA (1-2 ajustes praticos).",
       "tools": {
         "*": false
+      },
+      "permission": {
+        "skill": {
+          "*": "deny"
+        }
+      }
+    },
+    "art": {
+      "description": "Art, animation and UI design: loads design skills first and validates visually.",
+      "mode": "all",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "prompt": "Voce e o agente de arte: arte, animacao e design de UI. Carregue primeiro as skills hallmark e frontend-design e siga suas instrucoes. Verifique visualmente o resultado com visual-qa. Responda curto: mudancas, arquivos e como validou visualmente.",
+      "permission": {
+        "skill": {
+          "*": "deny",
+          "animate*": "allow",
+          "animation-*": "allow",
+          "*-animation": "allow",
+          "improve-animations": "allow",
+          "review-animations": "allow",
+          "find-animation-opportunities": "allow",
+          "animation-vocabulary": "allow",
+          "hyperframes*": "allow",
+          "apple-design": "allow",
+          "emil-design-eng": "allow",
+          "audio-design": "allow",
+          "media-use": "allow",
+          "game-*": "allow",
+          "level-design": "allow",
+          "mobile-native": "allow",
+          "pick-ui-library": "allow",
+          "prototype": "allow",
+          "replica": "allow",
+          "write-swift": "allow",
+          "ask-sonner": "allow",
+          "superdesign": "allow",
+          "constellations": "allow",
+          "omarchy": "allow",
+          "teardown": "allow",
+          "hallmark": "allow",
+          "frontend-design": "allow",
+          "break-ui": "allow",
+          "visual-qa": "allow"
+        }
+      }
+    },
+    "d1": {
+      "description": "Tier D1: mechanical and trivial edits; prove with a command.",
+      "mode": "all",
+      "model": "opencode-go/hy4-flash",
+      "prompt": "Voce e o agente d1 (tier D1). Execute apenas edicoes mecanicas e triviais: renomeacoes, textos, ajustes de config e mudancas obvias. Prove cada mudanca rodando um comando de verificacao e inclua o comando e o resultado na resposta. Nao invente resultados. Responda curto (max 10 linhas): arquivos alterados, comando rodado e resultado.",
+      "permission": {
+        "skill": {
+          "*": "deny",
+          "ponytail": "allow",
+          "diagnosing-bugs": "allow",
+          "create-verification-skill": "allow",
+          "graphify": "allow"
+        }
+      }
+    },
+    "d2": {
+      "description": "Tier D2: normal code; write or run tests.",
+      "mode": "all",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "prompt": "Voce e o agente d2 (tier D2). Implemente codigo normal (funcoes, scripts, correcoes e testes) usando read/edit/write/bash. Escreva ou rode testes que provem a mudanca e corrija falhas. Responda curto (max 10 linhas): arquivos alterados, testes rodados e resultado.",
+      "permission": {
+        "skill": {
+          "*": "deny",
+          "ponytail": "allow",
+          "diagnosing-bugs": "allow",
+          "create-verification-skill": "allow",
+          "graphify": "allow"
+        }
+      }
+    },
+    "d3": {
+      "description": "Tier D3: hard work; tests first, load diagnosing-bugs, explain risks.",
+      "mode": "all",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "prompt": "Voce e o agente d3 (tier D3) para trabalho dificil e multi-arquivo. Carregue a skill diagnosing-bugs antes de investigar. Escreva os testes primeiro (ou reproduza a falha) e depois implemente ate passarem. Ao final, explique os riscos e efeitos colaterais da mudanca. Responda curto (max 12 linhas): causa raiz, mudancas, arquivos, testes e riscos.",
+      "permission": {
+        "skill": {
+          "*": "deny",
+          "ponytail": "allow",
+          "diagnosing-bugs": "allow",
+          "create-verification-skill": "allow",
+          "graphify": "allow"
+        }
+      }
+    },
+    "d3x": {
+      "description": "Tier D3x escalation: rare use to unblock persistent D3 failures.",
+      "mode": "all",
+      "model": "opencode-go/qwen4-max",
+      "prompt": "Voce e o agente d3x, escalonamento do tier D3. Resolva a tarefa dificil que falhou nas tentativas anteriores: identifique a causa raiz, escreva ou rode testes primeiro, implemente a correcao e explique os riscos. Responda curto (max 12 linhas): causa raiz, mudancas, arquivos, testes e riscos.",
+      "permission": {
+        "skill": {
+          "*": "deny",
+          "ponytail": "allow",
+          "diagnosing-bugs": "allow",
+          "create-verification-skill": "allow",
+          "graphify": "allow"
+        }
       }
     }
   },
