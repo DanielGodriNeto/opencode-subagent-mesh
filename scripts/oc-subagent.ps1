@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('scout', 'worker', 'specialist', 'reviewer', 'auditor')]
+    [ValidateSet('scout', 'worker', 'specialist', 'reviewer', 'auditor', 'art')]
     [string]$Agent,
 
     [Parameter(Mandatory = $true)]
