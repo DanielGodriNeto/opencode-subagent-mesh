@@ -34,6 +34,8 @@ flowchart LR
 3. **Higiene de Prompt Cache:**
    - Prompts dos agentes em `opencode.json` devem ser **100% estáticos** (zero data/hora ou variáveis dinâmicas no topo).
    - Para follow-ups na mesma tarefa em menos de 5 minutos (TTL padrão de cache), reutilizar `-Session <id>`. Para tarefas novas, deixar criar sessão limpa (`--archived`) para não carregar lixo de contexto antigo.
+   - `-Session` aceita qualquer id escolhido pelo chamador (ex.: `ses_<tarefa>`); reutilize-o dentro do TTL de 5 minutos.
+   - `-NoFallback` com `-Model X` tenta apenas `X`: se falhar, o script sai com código diferente de zero, sem usar o modelo configurado nem a cadeia de fallback. O stdin do CLI é fechado (vazio), então a chamada não pode ficar pendurada esperando entrada.
 4. **Modo `"all"` obrigatório nos agentes:** `opencode run --agent <nome>` rejeita agentes com `"mode": "subagent"` e cai silenciosamente no agente padrão. Todos os perfis chamáveis via CLI devem ter `"mode": "all"`.
 5. **Stdin fechado em chamadas não-interativas:** o `opencode-cli.exe` trava aguardando entrada se o stdin do processo pai ficar aberto. O wrapper sempre envia `"" | & $cliExe ...`.
 6. **Prevenção por fallback automático:** o wrapper nunca deve depender de um único modelo. Toda chamada falha por erro de provedor/modelo/cota aciona o próximo candidato em `fallback-chains.json` e registra `fallbackUsed: true` na telemetria.
