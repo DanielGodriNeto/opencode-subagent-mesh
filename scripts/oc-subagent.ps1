@@ -20,7 +20,10 @@ $ErrorActionPreference = 'Stop'
 function Resolve-OpenCodeCli {
     $desktopCliRoot = Join-Path $env:APPDATA 'ai.opencode.desktop\cli'
     if (Test-Path $desktopCliRoot) {
-        $latest = Get-ChildItem -Path $desktopCliRoot -Directory | Sort-Object Name -Descending | Select-Object -First 1
+        $latest = Get-ChildItem -Path $desktopCliRoot -Directory | Sort-Object {
+            $v = $null
+            if ([version]::TryParse(($_.Name -replace '-.*$', ''), [ref]$v)) { $v } else { [version]'0.0' }
+        } -Descending | Select-Object -First 1
         if ($latest) {
             $candidate = Join-Path $latest.FullName 'opencode-cli.exe'
             if (Test-Path $candidate) { return $candidate }
@@ -114,7 +117,9 @@ try {
         $exitCode = $LASTEXITCODE
         $joined = ($buf -join "`n").Trim()
 
-        $modelError = ($exitCode -ne 0) -or ($joined -eq '') -or ($joined -match $failPattern)
+        # Pattern match only on error-shaped output (CLI prints "Error: ..." and exits 1 on real failures): a
+        # successful answer that merely mentions "rate limit"/"429" must not trigger a re-run (double side effects).
+        $modelError = ($exitCode -ne 0) -or ($joined -eq '') -or (($joined.Length -lt 600) -and ($joined -match '^\s*Error') -and ($joined -match $failPattern))
         if (-not $modelError) {
             $finalLines = $buf.ToArray()
             $finalModel = $candidateModel
@@ -137,11 +142,17 @@ try {
     $sw.Stop()
 }
 
-foreach ($l in $finalLines) {
-    Write-Output $l
-}
-
 $outputText = ($finalLines -join "`n")
+
+# Token hygiene for the caller: drop the "> agent · model" banner lines and leading blanks,
+# and cap what is printed (telemetry still records the full size).
+$shown = ($finalLines | Where-Object { $_ -notmatch '^>\s+\w+\s+[^\w\s]\s+\S+\s*$' }) -join "`n"
+$shown = $shown.Trim()
+$maxChars = 8000
+if ($shown.Length -gt $maxChars) {
+    $shown = $shown.Substring(0, $maxChars) + "`n[oc-subagent] output truncated: $($shown.Length) chars total, showing first $maxChars. Ask the subagent for a shorter answer or a file path."
+}
+Write-Output $shown
 $promptChars = $Prompt.Length
 $outputChars = $outputText.Length
 $estTokens = [math]::Ceiling(($promptChars + $outputChars) / 4.0)
