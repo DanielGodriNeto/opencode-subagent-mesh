@@ -51,6 +51,22 @@ Em seguida, valide CLI, autenticação e modelos de fallback:
 ~\bin\oc-weekly-report.ps1
 ```
 
+## Tiers
+
+Roteamento por tier no wrapper (`-Tier d1|d2|d3`), com escada de escalonamento de no maximo 3 tentativas: tentativa 1 usa o agente do tier; tentativa 2 repete o mesmo agente com o erro anexado ao prompt; tentativa 3 sobe um tier (`d1->d2`, `d2->d3`, `d3->d3x`); se ainda falhar, imprime `ESCALATE` com o ultimo erro. Cada tentativa registra `tier`, `attempt`, `model`, `exit` e `elapsedSec` em `~/.config/opencode/audit/telemetry.jsonl`. `-Agent` continua funcionando como antes.
+
+```powershell
+~\bin\oc-subagent.ps1 -Tier d1 -Dir C:\caminho\do\repo -Prompt "Renomeie X para Y e prove com um comando."
+~\bin\oc-subagent.ps1 -Tier d2 -Dir C:\caminho\do\repo -Prompt "Implemente o parser e escreva os testes."
+```
+
+| Tier | Agente | Modelo | Uso |
+|------|--------|--------|-----|
+| D1 | `d1` | `opencode-go/hy4-flash` | Edicoes mecanicas, provadas com um comando. |
+| D2 | `d2` | `opencode-go/deepseek-v4.1-flash` | Codigo normal, com testes escritos ou rodados. |
+| D3 | `d3` | `opencode-go/deepseek-v4.1-flash` | Trabalho dificil: testes primeiro, `diagnosing-bugs`, riscos explicados. |
+| D3x | `d3x` | `opencode-go/qwen4-max` | Escalonamento raro quando o D3 falha. |
+
 ## Onde ficam os arquivos em execução
 
 - Scripts instalados: `~/bin/oc-*.ps1`
